@@ -2128,10 +2128,13 @@
             </div>
             <div class="form-group" style="margin-bottom: 0;">
               <label>Tampilan Dokumen</label>
-              <select id="inDocMode" onchange="applyDocMode()">
+              <select id="inDocMode" onchange="onDocModeChange()">
                 <option value="ALL">Quotation Slip + Product Spec (All Pages)</option>
                 <option value="QS_ONLY">Quotation Slip Only</option>
                 <option value="SPEC_ONLY">Product Spec Only</option>
+                <option value="ALL_RIPLAY">Quotation Slip + Product Spec + RIPLAY</option>
+                <option value="QS_RIPLAY">Quotation Slip + RIPLAY</option>
+                <option value="RIPLAY_ONLY">RIPLAY Only</option>
               </select>
             </div>
           </div>
@@ -2286,11 +2289,24 @@
 
           <div class="section-box">
             <div class="section-title">
-              <span>5b. Lampiran RIPLAY</span>
+              <span>5b. Lampiran RIPLAY (Pilih / Tambah Dokumen)</span>
               <button type="button" class="btn-reset" onclick="switchNav('TEMPLATE')">Kelola</button>
             </div>
-            <div id="qsRiplayCheckboxes" style="display:flex; flex-direction:column; gap:6px; font-size:11.5px;">
+            <div id="qsRiplayCheckboxes" style="display:flex; flex-direction:column; gap:6px; font-size:11.5px; margin-bottom:8px;">
               <span style="color:#64748b;">Belum ada RIPLAY tersimpan.</span>
+            </div>
+            <div style="border-top:1px dashed #cbd5e1; padding-top:8px; margin-top:6px;">
+              <div style="font-size:11px; font-weight:700; color:var(--bca-navy); margin-bottom:5px;">+ Tambah RIPLAY Cepat (URL / File)</div>
+              <div class="form-group" style="margin-bottom:5px;">
+                <input type="text" id="qsQuickRiplayTitle" placeholder="Judul RIPLAY (opsional)" />
+              </div>
+              <div class="form-group" style="margin-bottom:5px;">
+                <input type="url" id="qsQuickRiplayUrl" placeholder="https://.../RIPLAY.pdf atau .png" />
+              </div>
+              <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
+                <input type="file" id="qsQuickRiplayFile" accept="image/png,image/jpeg,application/pdf" style="flex:1; min-width:140px; font-size:10.5px;" />
+                <button type="button" class="btn btn-accent" style="padding:5px 8px; font-size:11px;" onclick="addQuickRiplayFromQs()">+ Tambah</button>
+              </div>
             </div>
           </div>
 
@@ -4469,11 +4485,90 @@
     }
 
     function applyDocMode() {
-      const mode = document.getElementById("inDocMode").value;
+      const mode = document.getElementById("inDocMode")?.value || "ALL";
       const qsPages = [document.getElementById("pageQs1"), document.getElementById("pageQs2")];
       const specPages = [document.getElementById("pageSpec1"), document.getElementById("pageSpec2")];
-      qsPages.forEach(p => p && p.classList.toggle("hidden-section", mode === "SPEC_ONLY"));
-      specPages.forEach(p => p && p.classList.toggle("hidden-section", mode === "QS_ONLY"));
+      const showQs = mode === "ALL" || mode === "QS_ONLY" || mode === "ALL_RIPLAY" || mode === "QS_RIPLAY";
+      const showSpec = mode === "ALL" || mode === "SPEC_ONLY" || mode === "ALL_RIPLAY";
+      const showRiplay = mode === "ALL_RIPLAY" || mode === "QS_RIPLAY" || mode === "RIPLAY_ONLY";
+
+      qsPages.forEach(p => p && p.classList.toggle("hidden-section", !showQs));
+      specPages.forEach(p => p && p.classList.toggle("hidden-section", !showSpec));
+
+      const riplayContainer = document.getElementById("riplayPagesContainer");
+      if (riplayContainer) {
+        if (showRiplay) {
+          const checked = [...document.querySelectorAll(".qs-riplay-cb")];
+          if (checked.length && !checked.some(cb => cb.checked)) {
+            checked[0].checked = true;
+          }
+          renderRiplayDocumentPages();
+        } else {
+          riplayContainer.innerHTML = "";
+        }
+      }
+    }
+
+    function onDocModeChange() {
+      applyDocMode();
+    }
+
+    function addQuickRiplayFromQs() {
+      const titleEl = document.getElementById("qsQuickRiplayTitle");
+      const urlEl = document.getElementById("qsQuickRiplayUrl");
+      const fileEl = document.getElementById("qsQuickRiplayFile");
+      const title = (titleEl?.value || "").trim();
+      const url = (urlEl?.value || "").trim();
+      const file = fileEl?.files?.[0];
+
+      const pushAndSelect = (item) => {
+        const list = getRiplayLibrary();
+        list.push(item);
+        saveRiplayLibrary(list);
+        renderRiplayCheckboxes();
+        const cb = document.querySelector(`.qs-riplay-cb[value="${item.id}"]`);
+        if (cb) cb.checked = true;
+        const modeSel = document.getElementById("inDocMode");
+        if (modeSel && (modeSel.value === "ALL" || modeSel.value === "QS_ONLY")) {
+          modeSel.value = modeSel.value === "QS_ONLY" ? "QS_RIPLAY" : "ALL_RIPLAY";
+        }
+        applyDocMode();
+        renderRiplayLibraryUI();
+        if (titleEl) titleEl.value = "";
+        if (urlEl) urlEl.value = "";
+        if (fileEl) fileEl.value = "";
+      };
+
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = e => {
+          pushAndSelect({
+            id: "rip_qs_" + Date.now(),
+            title: title || file.name,
+            mime: file.type || "application/pdf",
+            dataUrl: e.target.result,
+            addedAt: new Date().toLocaleDateString("id-ID"),
+            sourceType: "UPLOAD"
+          });
+        };
+        reader.readAsDataURL(file);
+        return;
+      }
+
+      if (!url) {
+        alert("Masukkan URL RIPLAY atau pilih file PNG/JPG/PDF terlebih dahulu.");
+        return;
+      }
+
+      const isPdf = url.toLowerCase().includes(".pdf");
+      pushAndSelect({
+        id: "rip_qs_" + Date.now(),
+        title: title || (isPdf ? "Lampiran RIPLAY (PDF)" : "Lampiran RIPLAY"),
+        mime: isPdf ? "application/pdf" : "image/png",
+        dataUrl: url,
+        addedAt: new Date().toLocaleDateString("id-ID"),
+        sourceType: "URL"
+      });
     }
 
     function computePremiValues() {
@@ -5161,7 +5256,7 @@
       }
       box.innerHTML = list.map(item => `
         <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-weight:600; color:#1e293b;">
-          <input type="checkbox" class="qs-riplay-cb" value="${item.id}" ${prevChecked.has(item.id) ? "checked" : ""} onchange="renderRiplayDocumentPages()" />
+          <input type="checkbox" class="qs-riplay-cb" value="${item.id}" ${prevChecked.has(item.id) ? "checked" : ""} onchange="applyDocMode()" />
           <span>${escapeHtml(item.title)}</span>
         </label>
       `).join("");
