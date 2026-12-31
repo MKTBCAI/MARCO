@@ -10,6 +10,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <style>
     :root {
       --bca-navy: #123663;
@@ -2306,6 +2307,21 @@
               <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
                 <input type="file" id="qsQuickRiplayFile" accept="image/png,image/jpeg,application/pdf" style="flex:1; min-width:140px; font-size:10.5px;" />
                 <button type="button" class="btn btn-accent" style="padding:5px 8px; font-size:11px;" onclick="addQuickRiplayFromQs()">+ Tambah</button>
+              </div>
+            </div>
+            <div style="border-top:1px dashed #cbd5e1; padding-top:8px; margin-top:8px;">
+              <div style="font-size:11px; font-weight:700; color:var(--bca-navy); margin-bottom:5px;">Edit Teks di Format RIPLAY (Tanggal &amp; Nama)</div>
+              <div class="grid-2" style="gap:5px; margin-bottom:5px;">
+                <input type="text" id="riplayOverlayDate" placeholder="Tanggal (auto dari Doc Date)" oninput="renderRiplayDocumentPages()" style="font-size:11px; padding:5px 7px;" />
+                <input type="text" id="riplayOverlayName" placeholder="Nama (auto dari Insured)" oninput="renderRiplayDocumentPages()" style="font-size:11px; padding:5px 7px;" />
+              </div>
+              <div class="grid-2" style="gap:5px;">
+                <select id="riplayOverlayPos" onchange="renderRiplayDocumentPages()" style="font-size:10.5px; padding:4px 6px;">
+                  <option value="BOTTOM">Posisi: Bawah (Footer/TTD)</option>
+                  <option value="TOP">Posisi: Atas (Header)</option>
+                  <option value="BOTH">Posisi: Atas &amp; Bawah</option>
+                </select>
+                <input type="text" id="riplayOverlayNote" placeholder="Catatan tambahan (opsional)" oninput="renderRiplayDocumentPages()" style="font-size:11px; padding:5px 7px;" />
               </div>
             </div>
           </div>
@@ -5006,6 +5022,10 @@
       }
 
       if (typeof syncFormattedQsNo === "function") syncFormattedQsNo();
+      const modeVal = document.getElementById("inDocMode")?.value || "ALL";
+      if (modeVal.includes("RIPLAY") && typeof renderRiplayDocumentPages === "function") {
+        await renderRiplayDocumentPages();
+      }
       const qsNo = (document.getElementById("inQsNo").value || "MPAR_QS").replace(/[^a-zA-Z0-9_-]/g, "_");
       const btn = document.getElementById("btnDownloadPdf");
       const btnLabel = btn ? btn.textContent : "";
@@ -5262,7 +5282,65 @@
       `).join("");
     }
 
-    function renderRiplayDocumentPages() {
+    const riplayRenderCache = new Map();
+    let riplayRenderSeq = 0;
+
+    function getRiplayOverlayValues() {
+      const docDate = (document.getElementById("inDocDate")?.value || "").trim();
+      const insured = (document.getElementById("inInsured")?.value || "").trim();
+      const customDate = (document.getElementById("riplayOverlayDate")?.value || "").trim();
+      const customName = (document.getElementById("riplayOverlayName")?.value || "").trim();
+      const note = (document.getElementById("riplayOverlayNote")?.value || "").trim();
+      const pos = document.getElementById("riplayOverlayPos")?.value || "BOTTOM";
+      return {
+        date: customDate || docDate || "-",
+        name: customName || insured || "-",
+        note,
+        pos
+      };
+    }
+
+    function buildRiplayOverlayHtml(ov, position) {
+      const parts = [
+        `<span><strong>Tanggal:</strong> ${escapeHtml(ov.date)}</span>`,
+        `<span><strong>Nama:</strong> ${escapeHtml(ov.name)}</span>`
+      ];
+      if (ov.note) parts.push(`<span><strong>Catatan:</strong> ${escapeHtml(ov.note)}</span>`);
+      const borderSide = position === "TOP" ? "border-bottom:1.5px solid var(--bca-navy); margin-bottom:6px;" : "border-top:1.5px solid var(--bca-navy); margin-top:6px;";
+      return `
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:6px 10px; background:#f0f7ff; border-radius:4px; font-size:8.4pt; color:#0f294a; ${borderSide}">
+          ${parts.join("")}
+        </div>
+      `;
+    }
+
+    async function rasterizePdfToImages(url) {
+      const pdfjsLib = window.pdfjsLib;
+      if (!pdfjsLib) return null;
+      if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      }
+      const cacheKey = "pdf::" + url;
+      if (riplayRenderCache.has(cacheKey)) return riplayRenderCache.get(cacheKey);
+
+      const loadingTask = pdfjsLib.getDocument({ url, withCredentials: false });
+      const pdf = await loadingTask.promise;
+      const pages = [];
+      for (let p = 1; p <= pdf.numPages; p++) {
+        const page = await pdf.getPage(p);
+        const viewport = page.getViewport({ scale: 2.0 });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        const ctx = canvas.getContext("2d");
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        pages.push(canvas.toDataURL("image/jpeg", 0.92));
+      }
+      riplayRenderCache.set(cacheKey, pages);
+      return pages;
+    }
+
+    async function renderRiplayDocumentPages() {
       const container = document.getElementById("riplayPagesContainer");
       if (!container) return;
       const selectedIds = getSelectedRiplayIds();
@@ -5272,26 +5350,81 @@
         return;
       }
 
-      container.innerHTML = list.map(item => {
-        const isPdf = item.mime.includes("pdf") || (item.dataUrl || "").toLowerCase().includes(".pdf");
-        const contentHtml = isPdf
-          ? `<embed src="${escapeAttr(item.dataUrl)}" type="application/pdf" style="width:100%; height:235mm; border:1px solid #cbd5e1;" />
-             <div style="font-size:8pt; color:#475569; margin-top:4px;">Jika PDF tidak tampil di browser, buka langsung di: <a href="${escapeAttr(item.dataUrl)}" target="_blank" rel="noopener">${escapeHtml(item.title)}</a></div>`
-          : `<img src="${escapeAttr(item.dataUrl)}" alt="${escapeAttr(item.title)}" crossorigin="anonymous" style="width:100%; max-height:240mm; object-fit:contain; display:block; margin:0 auto;" />`;
+      const seq = ++riplayRenderSeq;
+      const ov = getRiplayOverlayValues();
+      const topBar = (ov.pos === "TOP" || ov.pos === "BOTH") ? buildRiplayOverlayHtml(ov, "TOP") : "";
+      const botBar = (ov.pos === "BOTTOM" || ov.pos === "BOTH") ? buildRiplayOverlayHtml(ov, "BOTTOM") : "";
 
-        return `
-          <section class="page-a4" style="margin-top:22px;">
-            <div class="page-content">
-              <div class="doc-header" data-header-bar></div>
-              <div style="font-weight:700; font-size:10pt; color:#0f294a; margin-bottom:8px; border-bottom:1px solid #cbd5e1; padding-bottom:4px;">
-                LAMPIRAN RIPLAY — ${escapeHtml(item.title)}
+      const sections = [];
+      for (const item of list) {
+        const isPdf = item.mime.includes("pdf") || (item.dataUrl || "").toLowerCase().includes(".pdf");
+        if (!isPdf) {
+          sections.push(`
+            <section class="page-a4" style="margin-top:22px;">
+              <div class="page-content">
+                <div class="doc-header" data-header-bar></div>
+                <div style="font-weight:700; font-size:10pt; color:#0f294a; margin-bottom:6px; border-bottom:1px solid #cbd5e1; padding-bottom:4px;">
+                  LAMPIRAN RIPLAY — ${escapeHtml(item.title)}
+                </div>
+                ${topBar}
+                <img src="${escapeAttr(item.dataUrl)}" alt="${escapeAttr(item.title)}" crossorigin="anonymous" style="width:100%; max-height:228mm; object-fit:contain; display:block; margin:0 auto;" />
+                ${botBar}
               </div>
-              ${contentHtml}
-            </div>
-            <div class="doc-footer" data-footer-bar></div>
-          </section>
-        `;
-      }).join("");
+              <div class="doc-footer" data-footer-bar></div>
+            </section>
+          `);
+          continue;
+        }
+
+        let imgs = null;
+        try {
+          imgs = await rasterizePdfToImages(item.dataUrl);
+        } catch (err) {
+          console.warn("PDF.js render fallback:", err);
+        }
+
+        if (seq !== riplayRenderSeq) return;
+
+        if (imgs && imgs.length) {
+          imgs.forEach((imgData, idx) => {
+            sections.push(`
+              <section class="page-a4" style="margin-top:22px;">
+                <div class="page-content">
+                  <div class="doc-header" data-header-bar></div>
+                  <div style="font-weight:700; font-size:10pt; color:#0f294a; margin-bottom:6px; border-bottom:1px solid #cbd5e1; padding-bottom:4px;">
+                    LAMPIRAN RIPLAY — ${escapeHtml(item.title)} (Hal. ${idx + 1}/${imgs.length})
+                  </div>
+                  ${topBar}
+                  <img src="${imgData}" alt="${escapeAttr(item.title)}" style="width:100%; max-height:224mm; object-fit:contain; display:block; margin:0 auto; border:1px solid #e2e8f0;" />
+                  ${botBar}
+                </div>
+                <div class="doc-footer" data-footer-bar></div>
+              </section>
+            `);
+          });
+        } else {
+          sections.push(`
+            <section class="page-a4" style="margin-top:22px;">
+              <div class="page-content">
+                <div class="doc-header" data-header-bar></div>
+                <div style="font-weight:700; font-size:10pt; color:#0f294a; margin-bottom:6px; border-bottom:1px solid #cbd5e1; padding-bottom:4px;">
+                  LAMPIRAN RIPLAY — ${escapeHtml(item.title)}
+                </div>
+                ${topBar}
+                <div style="padding:18px; border:1px dashed #94a3b8; border-radius:6px; font-size:9pt; color:#334155; background:#f8fafc;">
+                  Dokumen PDF RIPLAY tidak dapat di-rasterize otomatis karena pembatasan CORS/server.<br/>
+                  Buka file asli: <a href="${escapeAttr(item.dataUrl)}" target="_blank" rel="noopener">${escapeHtml(item.title)}</a>
+                </div>
+                ${botBar}
+              </div>
+              <div class="doc-footer" data-footer-bar></div>
+            </section>
+          `);
+        }
+      }
+
+      if (seq !== riplayRenderSeq) return;
+      container.innerHTML = sections.join("");
       renderBranding();
     }
 
