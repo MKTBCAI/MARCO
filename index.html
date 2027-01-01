@@ -1334,6 +1334,50 @@
         page-break-after: auto !important;
       }
     }
+  
+    /* Merged RIPLAY Overlay CSS */
+    .page-a4.riplay-page {
+      padding: 0 !important;
+      overflow: hidden;
+      justify-content: flex-start;
+    }
+    .riplay-overlay-item {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      cursor: move;
+      white-space: nowrap;
+      font-family: var(--font-body);
+      font-weight: 600;
+      line-height: 1.2;
+      z-index: 15;
+      padding: 2px 6px;
+      border-radius: 3px;
+      outline: 1px dashed transparent;
+      touch-action: none;
+    }
+    .riplay-overlay-item:hover {
+      outline-color: #38bdf8;
+      background: rgba(255, 255, 255, 0.65);
+    }
+    .riplay-overlay-item.selected {
+      outline: 1.5px dashed var(--bca-blue);
+      background: rgba(255, 255, 255, 0.9);
+    }
+    .page-a4.riplay-page { padding: 0 !important; }
+    .riplay-overlay-item, .riplay-overlay-item:hover, .riplay-overlay-item.selected {
+        outline: none !important;
+        background: transparent !important;
+      }
+    .page-a4.riplay-page,
+    #printStage .page-a4.riplay-page {
+      padding: 0 !important;
+      justify-content: flex-start !important;
+    }
+    .riplay-overlay-item,
+    #printStage .riplay-overlay-item {
+      outline: none !important;
+      background: transparent !important;
+    }
   </style>
 </head>
 <body>
@@ -2597,7 +2641,18 @@
           </section>
 
           <!-- HALAMAN LAMPIRAN RIPLAY OTOMATIS -->
-          <div id="riplayPagesContainer"></div>
+          
+    <div id="riplayOverlayToolbar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0;padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;">
+      <input id="riplayOverlayText" type="text" placeholder="Teks bebas overlay..." style="flex:1;min-width:180px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;">
+      <input id="riplayOverlaySize" type="number" value="12" min="8" max="36" style="width:68px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;">
+      <input id="riplayOverlayColor" type="color" value="#0f294a" style="width:42px;height:32px;border:none;background:transparent;">
+      <button type="button" onclick="addOverlayToActiveRiplay && addOverlayToActiveRiplay()" style="padding:6px 12px;border-radius:6px;border:none;background:#0056b3;color:#fff;cursor:pointer;">+ Teks Bebas</button>
+      <button type="button" onclick="addPresetRiplayOverlay()" style="padding:6px 12px;border-radius:6px;border:1px solid #0056b3;background:#fff;color:#0056b3;cursor:pointer;">+ Preset Tanggal &amp; Tertanggung</button>
+      <button type="button" onclick="deleteSelectedRiplayOverlay && deleteSelectedRiplayOverlay()" style="padding:6px 10px;border-radius:6px;border:1px solid #dc2626;background:#fff;color:#dc2626;cursor:pointer;">Hapus</button>
+      <button type="button" onclick="saveRiplayOverlayLayout && saveRiplayOverlayLayout()" style="padding:6px 10px;border-radius:6px;border:1px solid #0f766e;background:#fff;color:#0f766e;cursor:pointer;">Simpan Posisi</button>
+    </div>
+    
+<div id="riplayPagesContainer"></div>
         </main>
       </div>
     </div>
@@ -5459,6 +5514,106 @@
         document.getElementById("loginLogoWrap").innerHTML = buildPngLogoImg({ style: "max-height:50px; max-width:240px; width:auto; height:auto; object-fit:contain; display:block;" });
       }
     });
-  </script>
+  
+function selectRiplayOverlay(el) {
+      document.querySelectorAll(".riplay-overlay-item").forEach(x => x.classList.remove("selected"));
+      selectedRiplayOverlay = el;
+      if (el) {
+        el.classList.add("selected");
+        document.getElementById("riplayOverlayText").value = el.textContent;
+        document.getElementById("riplayOverlaySize").value = parseInt(el.style.fontSize, 10) || 12;
+      }
+    }
+
+function createRiplayOverlayItem(layerEl, text, xPct = 70, yPct = 88, size = 12, color = "#0f294a") {
+      const item = document.createElement("div");
+      item.className = "riplay-overlay-item";
+      item.contentEditable = "true";
+      item.spellcheck = false;
+      item.textContent = text;
+      item.style.left = `${xPct}%`;
+      item.style.top = `${yPct}%`;
+      item.style.fontSize = `${size}px`;
+      item.style.color = color;
+      let dragging = false;
+      item.addEventListener("pointerdown", e => {
+        selectRiplayOverlay(item);
+        if (e.detail >= 2) return;
+        dragging = true;
+        item.setPointerCapture(e.pointerId);
+      });
+      item.addEventListener("pointermove", e => {
+        if (!dragging) return;
+        const r = layerEl.getBoundingClientRect();
+        const x = Math.min(98, Math.max(2, ((e.clientX - r.left) / r.width) * 100));
+        const y = Math.min(98, Math.max(2, ((e.clientY - r.top) / r.height) * 100));
+        item.style.left = `${x.toFixed(2)}%`;
+        item.style.top = `${y.toFixed(2)}%`;
+      });
+      item.addEventListener("pointerup", () => { dragging = false; saveRiplayOverlayLayout(true); });
+      item.addEventListener("input", () => { if (selectedRiplayOverlay === item) document.getElementById("riplayOverlayText").value = item.textContent; });
+      layerEl.appendChild(item);
+      return item;
+    }
+
+function addOverlayToActiveRiplay() {
+      const layer = selectedRiplayOverlay?.closest(".riplay-layer") || document.querySelector(".riplay-layer");
+      if (!layer) return alert("Aktifkan mode dokumen RIPLAY terlebih dahulu.");
+      const txt = document.getElementById("riplayOverlayText").value.trim() || document.getElementById("inDocDate").value.trim() || "Jakarta, 31 Desember 2026";
+      const sz = +document.getElementById("riplayOverlaySize").value || 12;
+      const col = document.getElementById("riplayOverlayColor").value || "#0f294a";
+      const item = createRiplayOverlayItem(layer, txt, 72, 86, sz, col);
+      selectRiplayOverlay(item);
+      saveRiplayOverlayLayout(true);
+    }
+
+function deleteSelectedRiplayOverlay() { if (selectedRiplayOverlay) { selectedRiplayOverlay.remove(); selectedRiplayOverlay = null; saveRiplayOverlayLayout(true); } }
+
+function saveRiplayOverlayLayout(silent = false) {
+      const data = [...document.querySelectorAll(".riplay-layer")].map(layer => ({
+        key: layer.getAttribute("data-overlay-key") || "",
+        items: [...layer.querySelectorAll(".riplay-overlay-item")].map(el => ({
+          text: el.textContent,
+          xPct: parseFloat(el.style.left) || 50,
+          yPct: parseFloat(el.style.top) || 50,
+          size: parseInt(el.style.fontSize, 10) || 12,
+          color: el.style.color || "#0f294a"
+        }))
+      }));
+      localStorage.setItem(OVERLAY_STORAGE_KEY, JSON.stringify(data));
+      if (!silent) alert("Posisi overlay RIPLAY tersimpan.");
+    }
+
+function restoreRiplayOverlays() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(OVERLAY_STORAGE_KEY) || "[]");
+        document.querySelectorAll(".riplay-layer").forEach(layer => {
+          const key = layer.getAttribute("data-overlay-key") || "";
+          const match = saved.find(s => s.key === key);
+          (match?.items || []).forEach(it => createRiplayOverlayItem(layer, it.text, it.xPct, it.yPct, it.size, it.color));
+        });
+      } catch {}
+    }
+
+    // Merged RIPLAY Overlay Helpers + Tanggal & Nama Tertanggung Preset
+    function addPresetRiplayOverlay() {
+      const dateVal = (document.getElementById('riplayOverlayDate')?.value || '').trim();
+      const nameVal = (document.getElementById('riplayOverlayName')?.value || '').trim();
+      const noteVal = (document.getElementById('riplayOverlayNote')?.value || '').trim();
+      const parts = [];
+      if (dateVal) parts.push('Tanggal: ' + dateVal);
+      if (nameVal) parts.push('Tertanggung: ' + nameVal);
+      if (noteVal) parts.push(noteVal);
+      const text = parts.join(' | ') || 'Tanggal: - | Tertanggung: -';
+      const layer = document.querySelector('#riplayPagesContainer .riplay-overlay-layer') || document.querySelector('.riplay-overlay-layer');
+      if (!layer) return;
+      if (typeof createRiplayOverlayItem === 'function') {
+        const el = createRiplayOverlayItem(layer, text, 50, 90, 12, '#0f294a');
+        if (typeof selectRiplayOverlay === 'function') selectRiplayOverlay(el);
+        if (typeof saveRiplayOverlayLayout === 'function') saveRiplayOverlayLayout();
+      }
+    }
+
+</script>
 </body>
 </html>
